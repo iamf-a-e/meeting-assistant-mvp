@@ -1,6 +1,9 @@
 'use client';
 
-import { FormEvent, use, useCallback, useEffect, useState } from 'react';
+// Save as: app/meetings/[id]/page.tsx  (this file replaces the existing meeting detail page)
+import { FormEvent, use, useCallback, useEffect, useRef, useState } from 'react';
+import { ActionItemsPanel } from '@/components/ActionItemsPanel';
+import { FollowUpEmailPanel } from '@/components/FollowUpEmailPanel';
 import { useAuth } from '@/components/AuthProvider';
 import { MediaPlayer } from '@/components/MediaPlayer';
 import { MeetingSummaryView } from '@/components/MeetingSummaryView';
@@ -52,6 +55,7 @@ export default function MeetingDetail({ params }: { params: Promise<{ id: string
   const [inviting, setInviting] = useState(false);
   const [artifactType, setArtifactType] = useState('uploaded_transcript');
   const [summary, setSummary] = useState<MeetingSummary>(null);
+  const scrolledToSegment = useRef(false);
 
   const load = useCallback(async () => {
     const next = await api<Meeting>(`/meetings/${id}`);
@@ -80,6 +84,21 @@ export default function MeetingDetail({ params }: { params: Promise<{ id: string
     if (!canManage) return;
     fetchTenantUsers().then(setTenantUsers);
   }, [canManage]);
+
+  // Deep link from search results: /meetings/<id>?segment=<segmentId>#transcript
+  useEffect(() => {
+    if (!meeting || scrolledToSegment.current) return;
+    const segmentId = new URLSearchParams(window.location.search).get('segment');
+    if (!segmentId) return;
+    const timer = window.setTimeout(() => {
+      const target = document.getElementById(`segment-${segmentId}`) ?? document.getElementById('transcript');
+      if (target) {
+        scrolledToSegment.current = true;
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [meeting]);
 
   const upload = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -134,6 +153,10 @@ export default function MeetingDetail({ params }: { params: Promise<{ id: string
     (artifact) => artifact.artifact_type === 'audio' || artifact.artifact_type === 'video',
   );
   const invitees = excludeExistingParticipants(tenantUsers, participants, user?.id);
+  // Everyone heard in this meeting: the meeting's speaker list, or the speakers on the transcript segments.
+  const meetingSpeakers = meeting.speakers?.length
+    ? meeting.speakers
+    : (transcript?.segments ?? []).flatMap((segment) => (segment.speaker ? [segment.speaker] : []));
 
   return (
     <div>
@@ -285,7 +308,24 @@ export default function MeetingDetail({ params }: { params: Promise<{ id: string
         )}
       </section>
 
-      <section className="panel transcript-panel">
+      <ActionItemsPanel
+        meetingId={meeting.id}
+        participants={participants}
+        speakers={meetingSpeakers}
+        canManage={canManage}
+        currentUserId={user?.id}
+        refreshKey={summary?.id}
+      />
+
+      {canManage ? (
+        <FollowUpEmailPanel
+          meetingId={meeting.id}
+          participants={participants}
+          summaryReady={summary?.status === 'completed'}
+        />
+      ) : null}
+
+      <section className="panel transcript-panel" id="transcript">
         <div className="panel-heading">
           <div>
             <h2>Transcript Review</h2>
